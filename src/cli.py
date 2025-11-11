@@ -34,7 +34,6 @@ def main():
     # First hop until interrupt
     s = run_to_candidates(query)
     intr = s.get("__interrupt__")
-    print("debug_intr", intr)
     payload = _extract_interrupt_payload(intr)
     cands = (payload or {}).get("candidates", [])
 

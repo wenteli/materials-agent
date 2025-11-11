@@ -45,6 +45,7 @@ def search_exact_elements(
             fields=fields,
             **filters,
         )
+        print("len_doc", len(list(docs)))
         return list(docs)[: top_k]
 
 def download_structures(material_ids: List[str], *, outdir: str, fmt: str = "poscar") -> List[str]:
