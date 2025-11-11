@@ -1,6 +1,7 @@
 import os
 from dotenv import load_dotenv
 from .graph import run_to_candidates, resume_with_picks
+from langgraph.types import Command
 
 
 def _extract_interrupt_payload(intr):
@@ -54,14 +55,44 @@ def main():
     fmt_in = input("Download format [poscar|cif] (default poscar): ").strip().lower()
     fmt = fmt_in if fmt_in in ("poscar", "cif") else "poscar"
 
-    final_state = resume_with_picks(s, picks, fmt=fmt)
+    # Step 2: resume with picks (this runs download -> offer_vasp and likely interrupts again)
+    final_or_intr = resume_with_picks(s, picks, fmt=fmt)
+
+    # If there's a second interrupt (offer_vasp)
+    intr2 = final_or_intr.get("__interrupt__")
+    if intr2:
+        payload2 = _extract_interrupt_payload(intr2)
+        previews = (payload2 or {}).get("previews", {})
+        print("\nAgent can generate VASP inputs (INCAR & KPOINTS). Previews:")
+        for mid, texts in previews.items():
+            print(f"\n[{mid}] INCAR (first lines):\n{texts.get('INCAR_preview')}")
+            print(f"\n[{mid}] KPOINTS (first lines):\n{texts.get('KPOINTS_preview')}")
+
+        ans = input("\nGenerate and write INCAR & KPOINTS for these? [y/N]: ").strip().lower()
+        confirm = ans in ("y", "yes")
+
+        # Resume this same thread with your boolean answer
+        from .graph import app  # or keep a resume helper similar to before
+        tid = final_or_intr.get("__thread_id__") or s.get("__thread_id__")
+        config = {"configurable": {"thread_id": tid}}
+        final_state = app.invoke(Command(resume=confirm), config=config)
+    else:
+        final_state = final_or_intr
+
     saved = final_state.get("downloads") or []
+    vasp_written = final_state.get("__vasp_written__") or {}
+
     if saved:
-        print("\nDownloaded files:")
+        print("\nDownloaded POSCAR/CIF files:")
         for p in saved:
             print(" -", p)
-    else:
-        print("Nothing downloaded.")
+
+    if vasp_written:
+        print("\nWrote VASP inputs:")
+        for mid, paths in vasp_written.items():
+            print(f" {mid}:")
+            for k, v in paths.items():
+                print(f"   {k}: {v}")
 
 if __name__ == "__main__":
     main()

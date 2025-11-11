@@ -11,7 +11,8 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from .models import State, Plan
 from .llm import get_model
-from .mp_tool import search_exact_elements, download_structures
+from .mp_tool import search_exact_elements, download_structures, preview_vasp_inputs_for_ids, write_vasp_inputs_for_ids
+
 
 # ---------- helpers ----------
 def _s(x):
@@ -144,6 +145,59 @@ def download_node(state: State) -> State:
     print("Saved:", *saved, sep="\n  ")
     return state
 
+def offer_vasp_node(state: State) -> State:
+    """
+    Ask user whether to generate INCAR & KPOINTS. Show a preview via interrupt.
+    Caller should resume with {"confirm": True/False}.
+    """
+    picks = state.get("picks") or []
+    cands = state.get("candidates") or []
+    id_map = {c["idx"]: c["material_id"] for c in cands}
+    ids = [id_map[i] for i in picks if i in id_map]
+    if not ids:
+        # Nothing to offer
+        return state
+
+    previews = preview_vasp_inputs_for_ids(ids)  # {mid: (INCAR_text, KPOINTS_text)}
+
+    # Build a compact payload (avoid very long strings if many)
+    sample = {}
+    for mid, (incar, kpts) in previews.items():
+        sample[mid] = {
+            "INCAR_preview": "\n".join(incar.splitlines()[:40]),
+            "KPOINTS_preview": "\n".join(kpts.splitlines()[:20]),
+        }
+
+    resp = interrupt({
+        "question": "Generate VASP inputs (INCAR & KPOINTS) for the downloaded structures?",
+        "note": "These are MPRelaxSet defaults. Review and reply True (yes) or False (no).",
+        "previews": sample
+    })
+    # When resumed, resp is expected to be a bool (True/False)
+    state["__vasp_confirm__"] = bool(resp)
+    return state
+
+def write_vasp_node(state: State) -> State:
+    """
+    If confirmed, write INCAR & KPOINTS files next to POSCARs.
+    """
+    confirm = bool(state.get("__vasp_confirm__", False))
+    if not confirm:
+        return state
+
+    outdir = os.getenv("DOWNLOAD_DIR", "mp_llm_downloads")
+    picks = state.get("picks") or []
+    cands = state.get("candidates") or []
+    id_map = {c["idx"]: c["material_id"] for c in cands}
+    ids = [id_map[i] for i in picks if i in id_map]
+    if not ids:
+        return state
+
+    written = write_vasp_inputs_for_ids(ids, outdir=outdir)
+    # You can surface paths if you like:
+    state["__vasp_written__"] = written
+    return state
+
 # ---------- graph factory & runners ----------
 def build_graph():
     builder = StateGraph(State)
@@ -151,12 +205,16 @@ def build_graph():
     builder.add_node("search", search_node)
     builder.add_node("pick", pick_node)
     builder.add_node("download", download_node)
+    builder.add_node("offer_vasp", offer_vasp_node)  
+    builder.add_node("write_vasp", write_vasp_node)   
 
     builder.set_entry_point("plan")
     builder.add_edge("plan", "search")
     builder.add_edge("search", "pick")
     builder.add_edge("pick", "download")      # edge from pick -> download
-    builder.add_edge("download", END)
+    builder.add_edge("download", "offer_vasp")        # ask after POSCARs
+    builder.add_edge("offer_vasp", "write_vasp")      # proceed to write if confirmed
+    builder.add_edge("write_vasp", END)
 
     memory = MemorySaver()
     return builder.compile(checkpointer=memory)
