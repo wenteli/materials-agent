@@ -18,7 +18,7 @@ def search_exact_elements(
     e_above_hull_max: float | None = 0.05,
     crystal_system: str | None = None,
     spacegroup_symbol: str | None = None,
-    top_k: int = 30,
+    top_k: int = 60,
 ):
     """
     Query Materials Project for candidates that contain EXACTLY the given element set.
