@@ -94,7 +94,7 @@ def search_node(state: State) -> State:
         e_above_hull_max=p.e_above_hull_max,
         crystal_system=p.crystal_system,
         spacegroup_symbol=p.spacegroup_symbol,
-        top_k=p.top_k,
+        top_k=60,
     )
 
     candidates: List[Dict[str, Any]] = []
